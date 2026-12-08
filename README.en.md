@@ -73,6 +73,7 @@ UNETMultiLoader ──MODEL──► MOSSMultiLoraStackLoader ──MODEL──�
 
 1. **Multi Model Loader**: tick 2 models → footer shows `2 models`
 2. **Multi LoRA Stack Loader**: create 2 rows, one LoRA each → footer shows `2 models × 2 combos = 4 images`
+   - The LoRA picker is a **searchable dialog**: type to filter, space-separated multi-keyword, matches folder names too (`moss yq`); `↑↓` move, `Enter` confirm, `Esc` close; LoRAs already used in the same stack are marked "已在用"
 3. One run → 4 images + one 2×2 overview
 
 Ready-to-run example: `examples/api_two_models_two_stacks.json` (API format, verified — 1 prompt → 4 images + 1 grid in 40 s).

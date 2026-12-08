@@ -302,6 +302,229 @@ function makeSelect(items, value, onPick, placeholder) {
   return sel;
 }
 
+/* ---------------- 可搜索的选择器（LoRA 用，161 个原生下拉太难找） ---------------- */
+
+function groupedLabel(full) {
+  const noExt = String(full || "").replace(/\.safetensors$/i, "");
+  const idx = noExt.lastIndexOf("/");
+  return idx >= 0
+    ? { name: noExt.slice(idx + 1), dir: noExt.slice(0, idx) }
+    : { name: noExt, dir: "" };
+}
+
+function openSearchPicker({ items, value, onPick, title, used }) {
+  const { overlay, box } = modalShell(560);
+  css(box, { padding: "12px 14px" });
+
+  const head = document.createElement("div");
+  head.textContent = `${title}（共 ${items.length} 个）`;
+  css(head, { fontWeight: "600", marginBottom: "8px", fontSize: "12px" });
+
+  const input = document.createElement("input");
+  input.type = "text";
+  input.placeholder = "搜索：空格分隔多个关键词，可匹配目录名（如 moss yq）";
+  css(input, {
+    width: "100%",
+    height: "30px",
+    boxSizing: "border-box",
+    padding: "0 8px",
+    fontSize: "12px",
+    color: "var(--input-text, #ddd)",
+    background: "var(--comfy-input-bg, #1b1b1b)",
+    border: "1px solid var(--border-color, #4a4a4a)",
+    borderRadius: "6px",
+    outline: "none",
+  });
+
+  const list = document.createElement("div");
+  css(list, {
+    marginTop: "8px",
+    maxHeight: "54vh",
+    overflowY: "auto",
+    border: "1px solid var(--border-color, #3a3a3a)",
+    borderRadius: "6px",
+  });
+
+  const foot = document.createElement("div");
+  foot.textContent = "↑↓ 选择 · Enter 确认 · Esc 关闭";
+  css(foot, { marginTop: "8px", fontSize: "10px", color: "var(--descrip-text, #888)" });
+
+  let matches = [];
+  let cursor = 0;
+  let rows = [];
+
+  const paint = () => {
+    rows.forEach((r, i) => {
+      r.style.background = i === cursor ? "var(--p-primary-color, #4a6cf7)" : "transparent";
+      r.style.color = i === cursor ? "#fff" : "var(--input-text, #ddd)";
+    });
+    rows[cursor]?.scrollIntoView({ block: "nearest" });
+  };
+
+  const pick = (val) => {
+    onPick(val);
+    overlay.remove();
+  };
+
+  const renderList = () => {
+    const q = input.value.trim().toLowerCase();
+    const terms = q ? q.split(/\s+/).filter(Boolean) : [];
+    matches = items.filter((it) => {
+      const full = it.toLowerCase();
+      return terms.every((t) => full.includes(t));
+    });
+    // 无搜索词时把当前值钉在最上面（有搜索词就严格按匹配结果）
+    if (!terms.length && value && !matches.includes(value)) matches = [value, ...matches];
+    cursor = Math.min(cursor, Math.max(0, matches.length - 1));
+
+    list.innerHTML = "";
+    rows = [];
+    if (!matches.length) {
+      const empty = document.createElement("div");
+      empty.textContent = "没有匹配项";
+      css(empty, { padding: "14px", fontSize: "11px", color: "var(--descrip-text, #888)", textAlign: "center" });
+      list.appendChild(empty);
+      return;
+    }
+
+    for (const [idx, it] of matches.slice(0, 400).entries()) {
+      const { name, dir } = groupedLabel(it);
+      const r = document.createElement("div");
+      css(r, {
+        display: "flex",
+        alignItems: "center",
+        gap: "6px",
+        padding: "0 8px",
+        height: "24px",
+        cursor: "pointer",
+        fontSize: "11px",
+        whiteSpace: "nowrap",
+        overflow: "hidden",
+      });
+
+      const dup = used && used.has(it) && it !== value;
+      const nm = document.createElement("span");
+      nm.textContent = (it === value ? "✓ " : "") + name;
+      nm.title = it;
+      css(nm, {
+        flex: "0 1 auto",
+        overflow: "hidden",
+        textOverflow: "ellipsis",
+        opacity: dup ? "0.45" : "1",
+      });
+
+      const dr = document.createElement("span");
+      dr.textContent = dup ? "已在用" : dir;
+      css(dr, {
+        flex: "1 1 auto",
+        minWidth: "0",
+        textAlign: "right",
+        fontSize: "10px",
+        color: dup ? "#e0a24a" : "var(--descrip-text, #888)",
+        overflow: "hidden",
+        textOverflow: "ellipsis",
+      });
+
+      r.append(nm, dr);
+      r.addEventListener("mouseenter", () => {
+        cursor = idx;
+        paint();
+      });
+      r.addEventListener("click", () => pick(it));
+      list.appendChild(r);
+      rows.push(r);
+    }
+    cursor = Math.min(cursor, rows.length - 1);
+    paint();
+  };
+
+  input.addEventListener("input", () => {
+    cursor = 0;
+    renderList();
+  });
+  input.addEventListener("keydown", (e) => {
+    e.stopPropagation();
+    if (e.key === "Escape") {
+      e.preventDefault();
+      overlay.remove();
+    } else if (e.key === "ArrowDown") {
+      e.preventDefault();
+      cursor = Math.min(cursor + 1, rows.length - 1);
+      paint();
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      cursor = Math.max(cursor - 1, 0);
+      paint();
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      if (matches[cursor]) pick(matches[cursor]);
+    }
+  });
+  overlay.addEventListener("mousedown", (e) => {
+    if (e.target === overlay) overlay.remove();
+  });
+
+  box.append(head, input, list, foot);
+  overlay.appendChild(box);
+  document.body.appendChild(overlay);
+  renderList();
+  requestAnimationFrame(() => input.focus());
+}
+
+function makeSearchPicker(items, value, onPick, opts = {}) {
+  const wrap = document.createElement("div");
+  const missing = value && !items.includes(value);
+  css(wrap, {
+    flex: "1 1 auto",
+    minWidth: "0",
+    height: "21px",
+    boxSizing: "border-box",
+    display: "flex",
+    alignItems: "center",
+    gap: "4px",
+    padding: "0 4px",
+    fontSize: "11px",
+    color: "var(--input-text, #ddd)",
+    background: "var(--comfy-input-bg, #1e1e1e)",
+    border: "1px solid var(--border-color, #4a4a4a)",
+    borderRadius: "4px",
+    cursor: "pointer",
+    overflow: "hidden",
+  });
+
+  const label = document.createElement("span");
+  label.textContent = value
+    ? baseName(value) + (missing ? MISSING_MARK : "")
+    : opts.placeholder || "点击搜索选择…";
+  label.title = `${value || ""}\n点击打开搜索选择`;
+  css(label, {
+    flex: "1 1 auto",
+    minWidth: "0",
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
+    opacity: value ? "1" : "0.6",
+  });
+
+  const icon = document.createElement("span");
+  icon.textContent = "⌕";
+  css(icon, { flex: "0 0 auto", fontSize: "11px", opacity: "0.6" });
+
+  wrap.append(label, icon);
+  wrap.addEventListener("pointerdown", (e) => e.stopPropagation());
+  wrap.addEventListener("click", (e) => {
+    e.stopPropagation();
+    openSearchPicker({
+      items,
+      value,
+      onPick,
+      title: opts.title || "选择 LoRA",
+      used: opts.used,
+    });
+  });
+  return wrap;
+}
+
 function makeNum(value, title, onCommit) {
   const inp = document.createElement("input");
   inp.type = "number";
@@ -826,11 +1049,15 @@ function initMultiLora(node) {
         });
         line.appendChild(lcb);
 
-        const sel = makeSelect(allLoras, entry.lora, (val) => {
+        const sel = makeSearchPicker(allLoras, entry.lora, (val) => {
           entry.lora = val;
           persist();
           render();
-        }, "选择 LoRA");
+        }, {
+          title: "选择 LoRA",
+          placeholder: "点击搜索选择 LoRA…",
+          used: new Set(stack.loras.filter((x) => x !== entry).map((x) => x.lora)),
+        });
         line.appendChild(sel);
 
         line.appendChild(

@@ -74,6 +74,7 @@ UNETMultiLoader ──MODEL──► MOSSMultiLoraStackLoader ──MODEL──�
 
 1. **多模型加载器**：勾 2 个底模 → 页脚显示 `2 模型`
 2. **多 LoRA 栈加载器**：建 2 行，每行挂 1 条 LoRA → 页脚显示 `2 模型 × 2 组合 = 4 张`
+   - LoRA 选择器是**可搜索弹窗**：输入关键词即时过滤，空格分隔可多关键词，也能匹配目录名（如 `moss yq`）；`↑↓` 选择、`Enter` 确认、`Esc` 关闭；同栈中已用过的 LoRA 会标注「已在用」
 3. 跑一次 = 4 张图 + 1 张 2×2 总览
 
 可直接导入 `examples/api_two_models_two_stacks.json`（API 格式，已实测跑通：1 次 prompt → 4 张 + 1 张总览，40 秒）。
