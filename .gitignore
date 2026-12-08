@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+*.bak
+*.bak-*
+*.v1
+.DS_Store
+.idea/
+.vscode/
+output/
+*.png
+!docs/*.png

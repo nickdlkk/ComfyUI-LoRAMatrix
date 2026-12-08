@@ -1,0 +1,986 @@
+/**
+ * 多模型加载器 / 多 LoRA 栈加载器 — 前端 UI
+ *
+ * 模型框（多选） → 线 → LoRA 框（多栈，每栈多条 LoRA，下拉选择 + 双强度）
+ * 执行器做列表广播，输出 模型数 × 栈数 个组合。
+ *
+ * 交互沿用「UNET 单选加载器」：原生控件隐藏、DOM 自绘、行高精确计算、
+ * 主题变量取色。LoRA 行直接下拉选择，不藏在弹窗里。
+ */
+
+import { app } from "../../scripts/app.js";
+
+const ROW_H = 26;
+const FOOT_H = 28;
+const PAD_TOP = 6;
+const MISSING_MARK = "  ⚠ 缺失";
+
+let MODEL_CACHE = null;
+let LORA_CACHE = null;
+
+async function getModels() {
+  if (MODEL_CACHE) return MODEL_CACHE;
+  try {
+    const res = await fetch("/object_info/UNETLoader");
+    const data = await res.json();
+    MODEL_CACHE = data?.UNETLoader?.input?.required?.unet_name?.[0] || [];
+  } catch (err) {
+    console.warn("[MultiNodes] 读取 diffusion_models 失败", err);
+    MODEL_CACHE = [];
+  }
+  return MODEL_CACHE;
+}
+
+async function getLoras() {
+  if (LORA_CACHE) return LORA_CACHE;
+  try {
+    const res = await fetch("/object_info/LoraLoader");
+    const data = await res.json();
+    LORA_CACHE = data?.LoraLoader?.input?.required?.lora_name?.[0] || [];
+  } catch (err) {
+    console.warn("[MultiNodes] 读取 loras 失败", err);
+    LORA_CACHE = [];
+  }
+  return LORA_CACHE;
+}
+
+const baseName = (p) => String(p || "").replace(/\\/g, "/").split("/").pop();
+const groupOf = (p) => {
+  const s = String(p || "").replace(/\\/g, "/");
+  const i = s.lastIndexOf("/");
+  return i > 0 ? s.slice(0, i) : "";
+};
+const css = (el, obj) => Object.assign(el.style, obj);
+
+function hideWidget(w) {
+  w.type = "hidden";
+  w.hidden = true;
+  w.computeSize = () => [0, -4];
+  w.draw = () => {};
+}
+
+function mkBtn(text, primary) {
+  const b = document.createElement("button");
+  b.textContent = text;
+  css(b, {
+    minWidth: "64px",
+    height: "28px",
+    borderRadius: "6px",
+    border: "1px solid var(--border-color, #4a4a4a)",
+    background: primary ? "var(--p-primary-color, #4a6cf7)" : "var(--comfy-input-bg, #2c2c2c)",
+    color: "#fff",
+    cursor: "pointer",
+    fontSize: "12px",
+  });
+  return b;
+}
+
+function modalShell(width) {
+  const overlay = document.createElement("div");
+  css(overlay, {
+    position: "fixed",
+    inset: "0",
+    background: "rgba(0,0,0,0.55)",
+    zIndex: "100000",
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center",
+    pointerEvents: "auto",
+  });
+  const box = document.createElement("div");
+  css(box, {
+    width: `${width}px`,
+    maxWidth: "92vw",
+    maxHeight: "82vh",
+    display: "flex",
+    flexDirection: "column",
+    background: "var(--comfy-menu-bg, #232323)",
+    border: "1px solid var(--border-color, #4a4a4a)",
+    borderRadius: "8px",
+    padding: "14px 16px",
+    boxShadow: "0 12px 32px rgba(0,0,0,0.5)",
+    color: "var(--input-text, #ddd)",
+    fontFamily: "system-ui, sans-serif",
+    fontSize: "12px",
+    boxSizing: "border-box",
+  });
+  return { overlay, box };
+}
+
+/* ---------------- 备注弹窗 ---------------- */
+
+function openNoteEditor(row, onSave) {
+  const { overlay, box } = modalShell(440);
+  const title = document.createElement("div");
+  title.textContent = "编辑备注";
+  css(title, { fontWeight: "600", marginBottom: "4px" });
+
+  const sub = document.createElement("div");
+  sub.textContent = baseName(row.model) || "（未选择模型）";
+  sub.title = row.model;
+  css(sub, {
+    fontSize: "11px",
+    color: "var(--descrip-text, #999)",
+    marginBottom: "8px",
+    overflow: "hidden",
+    textOverflow: "ellipsis",
+    whiteSpace: "nowrap",
+  });
+
+  const ta = document.createElement("textarea");
+  ta.value = row.note || "";
+  ta.placeholder = "例如：文字强 / 光感更暗";
+  css(ta, {
+    width: "100%",
+    height: "92px",
+    boxSizing: "border-box",
+    background: "var(--comfy-input-bg, #1b1b1b)",
+    color: "var(--input-text, #ddd)",
+    border: "1px solid var(--border-color, #444)",
+    borderRadius: "4px",
+    padding: "8px",
+    fontSize: "12px",
+    lineHeight: "1.5",
+    resize: "vertical",
+    outline: "none",
+  });
+
+  const bar = document.createElement("div");
+  css(bar, { display: "flex", justifyContent: "flex-end", gap: "8px", marginTop: "10px" });
+
+  const close = () => overlay.remove();
+  const save = () => {
+    row.note = ta.value.trim();
+    onSave();
+    close();
+  };
+  const cancel = mkBtn("取消", false);
+  const ok = mkBtn("保存", true);
+  cancel.addEventListener("click", close);
+  ok.addEventListener("click", save);
+  bar.append(cancel, ok);
+  overlay.addEventListener("mousedown", (e) => {
+    if (e.target === overlay) close();
+  });
+  ta.addEventListener("keydown", (e) => {
+    e.stopPropagation();
+    if (e.key === "Escape") close();
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) save();
+  });
+
+  box.append(title, sub, ta, bar);
+  overlay.appendChild(box);
+  document.body.appendChild(overlay);
+  requestAnimationFrame(() => ta.focus());
+}
+
+/* ---------------- 公共小组件 ---------------- */
+
+function makeCheckbox(on, title) {
+  const b = document.createElement("div");
+  css(b, {
+    width: "15px",
+    height: "15px",
+    flex: "0 0 15px",
+    borderRadius: "3px",
+    border: on ? "1px solid #57d98b" : "1px solid #6d6d6d",
+    background: on ? "#2ecc71" : "transparent",
+    boxShadow: on ? "0 0 5px rgba(46,204,113,0.65)" : "none",
+    cursor: "pointer",
+    boxSizing: "border-box",
+    position: "relative",
+    transition: "background 0.12s",
+  });
+  if (on) {
+    const tick = document.createElement("span");
+    tick.textContent = "✓";
+    css(tick, {
+      position: "absolute",
+      inset: "0",
+      lineHeight: "13px",
+      textAlign: "center",
+      fontSize: "11px",
+      color: "#0d2b16",
+    });
+    b.appendChild(tick);
+  }
+  b.title = title || (on ? "已勾选：本次会跑" : "点击勾选，本次一起跑");
+  return b;
+}
+
+function makeDel(title) {
+  const b = document.createElement("div");
+  b.textContent = "✕";
+  b.title = title;
+  css(b, {
+    width: "16px",
+    flex: "0 0 16px",
+    height: "16px",
+    lineHeight: "14px",
+    textAlign: "center",
+    fontSize: "10px",
+    borderRadius: "4px",
+    color: "var(--descrip-text, #999)",
+    cursor: "pointer",
+    userSelect: "none",
+  });
+  b.addEventListener("mouseenter", () => (b.style.color = "#ff7b7b"));
+  b.addEventListener("mouseleave", () => (b.style.color = "var(--descrip-text, #999)"));
+  b.addEventListener("pointerdown", (e) => e.stopPropagation());
+  return b;
+}
+
+function makeChip(text, title, active) {
+  const chip = document.createElement("div");
+  chip.textContent = text;
+  chip.title = title;
+  css(chip, {
+    flex: "0 0 auto",
+    height: "19px",
+    lineHeight: "17px",
+    boxSizing: "border-box",
+    padding: "0 6px",
+    fontSize: "10px",
+    borderRadius: "4px",
+    border: "1px dashed " + (active ? "transparent" : "var(--border-color, #555)"),
+    background: active ? "var(--comfy-input-bg, #2a2a2a)" : "transparent",
+    color: active ? "var(--input-text, #ccc)" : "var(--descrip-text, #888)",
+    cursor: "pointer",
+    whiteSpace: "nowrap",
+  });
+  chip.addEventListener("pointerdown", (e) => e.stopPropagation());
+  return chip;
+}
+
+function makeSelect(items, value, onPick, placeholder) {
+  const sel = document.createElement("select");
+  css(sel, {
+    flex: "1 1 auto",
+    minWidth: "0",
+    height: "21px",
+    fontSize: "11px",
+    color: "var(--input-text, #ddd)",
+    background: "var(--comfy-input-bg, #1e1e1e)",
+    border: "1px solid var(--border-color, #4a4a4a)",
+    borderRadius: "4px",
+    padding: "0 2px",
+    outline: "none",
+  });
+
+  const addOpt = (parent, val, label) => {
+    const o = document.createElement("option");
+    o.value = val;
+    o.textContent = label ?? val;
+    if (val === value) o.selected = true;
+    parent.appendChild(o);
+  };
+
+  if (value && !items.includes(value)) addOpt(sel, value, baseName(value) + MISSING_MARK);
+
+  const groups = new Map();
+  for (const m of items) {
+    const g = groupOf(m);
+    if (!groups.has(g)) groups.set(g, []);
+    groups.get(g).push(m);
+  }
+  for (const [g, group] of groups) {
+    if (g) {
+      const og = document.createElement("optgroup");
+      og.label = g;
+      group.forEach((m) => addOpt(og, m, m.slice(g.length + 1)));
+      sel.appendChild(og);
+    } else {
+      group.forEach((m) => addOpt(sel, m, m));
+    }
+  }
+
+  sel.addEventListener("change", () => onPick(sel.value));
+  sel.addEventListener("pointerdown", (e) => e.stopPropagation());
+  sel.title = value || placeholder || "选择";
+  return sel;
+}
+
+function makeNum(value, title, onCommit) {
+  const inp = document.createElement("input");
+  inp.type = "number";
+  inp.step = "0.05";
+  inp.min = "-100";
+  inp.max = "100";
+  inp.value = String(value);
+  css(inp, {
+    flex: "0 0 52px",
+    width: "52px",
+    height: "20px",
+    fontSize: "11px",
+    padding: "0 3px",
+    background: "var(--comfy-input-bg, #1e1e1e)",
+    color: "var(--input-text, #ddd)",
+    border: "1px solid var(--border-color, #3a3a3a)",
+    borderRadius: "4px",
+    outline: "none",
+  });
+  inp.title = title;
+  const commit = () => {
+    const v = Number(inp.value);
+    onCommit(Number.isFinite(v) ? v : 0);
+  };
+  inp.addEventListener("change", commit);
+  inp.addEventListener("blur", commit);
+  inp.addEventListener("pointerdown", (e) => e.stopPropagation());
+  inp.addEventListener("keydown", (e) => e.stopPropagation());
+  return inp;
+}
+
+function baseNodeSetup(node, domName) {
+  const cfg = node.widgets?.find((w) => w.name === "config");
+  const dtypeW = node.widgets?.find((w) => w.name === "weight_dtype");
+  if (!cfg) return null;
+  hideWidget(cfg);
+  if (dtypeW) hideWidget(dtypeW);
+  const nameW = node.widgets?.find((w) => w.name === "model_name");
+  if (nameW) hideWidget(nameW);
+
+  const root = document.createElement("div");
+  css(root, {
+    display: "flex",
+    flexDirection: "column",
+    width: "100%",
+    boxSizing: "border-box",
+    padding: `${PAD_TOP}px 4px 0 4px`,
+    pointerEvents: "auto",
+    fontFamily: "system-ui, sans-serif",
+    overflow: "hidden",
+  });
+
+  const dom = node.addDOMWidget(domName, domName, root, {
+    serialize: false,
+    hideOnZoom: false,
+    getValue: () => "",
+    setValue: () => {},
+  });
+  dom.computeSize = function (width) {
+    const units = node.__units || 1;
+    return [width, PAD_TOP + units * ROW_H + FOOT_H];
+  };
+  return { cfg, dtypeW, root, dom };
+}
+
+function relayout(node, units, minW) {
+  requestAnimationFrame(() => {
+    const want = PAD_TOP + units * ROW_H + FOOT_H;
+    const w = Math.max(minW, node.size?.[0] || minW);
+    const total = node.computeSize();
+    node.setSize([Math.max(w, total[0]), Math.max(want + 36, total[1])]);
+    app.graph.setDirtyCanvas(true, true);
+  });
+}
+
+function bindLifecycle(nodeType, init) {
+  const origCreated = nodeType.prototype.onNodeCreated;
+  nodeType.prototype.onNodeCreated = function () {
+    const res = origCreated ? origCreated.apply(this, arguments) : undefined;
+    init(this);
+    return res;
+  };
+  const origConfigure = nodeType.prototype.onConfigure;
+  nodeType.prototype.onConfigure = function () {
+    const res = origConfigure ? origConfigure.apply(this, arguments) : undefined;
+    const st = this.__multiState;
+    if (st) {
+      const cfg = this.widgets?.find((w) => w.name === "config");
+      const rows = st.parse(cfg?.value);
+      if (rows.length) st.state.rows = rows;
+      st.render();
+    }
+    return res;
+  };
+}
+
+/** 顺着 model 输入往上找「多模型加载器」，拿到它勾选的数量 */
+function upstreamModelCount(node) {
+  try {
+    const inp = (node.inputs || []).find((i) => i.name === "model");
+    if (!inp || inp.link == null) return 1;
+    const link = app.graph.links?.[inp.link];
+    if (!link) return 1;
+    const src = app.graph.getNodeById?.(link.origin_id);
+    const rows = src?.__multiState?.state?.rows;
+    if (Array.isArray(rows)) {
+      const on = rows.filter((r) => r.on && r.model).length;
+      return on || 1;
+    }
+  } catch (e) {
+    /* ignore */
+  }
+  return 1;
+}
+
+/* ================= 多模型加载器 ================= */
+
+const MULTI_MODEL = "UNETMultiLoader";
+const MULTI_LORA = "MOSSMultiLoraStackLoader";
+
+const parseModelRows = (raw) => {
+  let arr = [];
+  try {
+    arr = JSON.parse(raw || "[]");
+  } catch (e) {
+    arr = [];
+  }
+  if (!Array.isArray(arr)) arr = [];
+  return arr
+    .filter((r) => r && typeof r.model === "string" && r.model.trim())
+    .map((r) => ({
+      on: !!r.on,
+      model: r.model,
+      note: typeof r.note === "string" ? r.note : "",
+    }));
+};
+
+const serializeModelRows = (rows) =>
+  JSON.stringify(rows.map((r) => ({ on: !!r.on, model: r.model, note: r.note || "" })));
+
+function initMultiModel(node) {
+  const base = baseNodeSetup(node, "multi_model_ui");
+  if (!base) return;
+  const { cfg, dtypeW, root } = base;
+
+  const state = { rows: parseModelRows(cfg.value) };
+  if (!state.rows.length) state.rows = [{ on: true, model: "", note: "" }];
+  if (!state.rows.some((r) => r.on)) state.rows[0].on = true;
+
+  const persist = () => {
+    cfg.value = serializeModelRows(state.rows);
+    cfg.callback?.(cfg.value);
+    app.graph.setDirtyCanvas(true, true);
+  };
+
+  const render = async () => {
+    const models = await getModels();
+    node.__units = state.rows.length;
+    root.innerHTML = "";
+
+    state.rows.forEach((row, i) => {
+      const line = document.createElement("div");
+      css(line, {
+        display: "flex",
+        alignItems: "center",
+        gap: "5px",
+        height: `${ROW_H}px`,
+        width: "100%",
+        boxSizing: "border-box",
+      });
+
+      const cb = makeCheckbox(row.on);
+      cb.addEventListener("click", () => {
+        if (row.on && state.rows.filter((r) => r.on).length <= 1) return;
+        row.on = !row.on;
+        persist();
+        render();
+      });
+      line.appendChild(cb);
+
+      const sel = makeSelect(models, row.model, (val) => {
+        row.model = val;
+        if (!row.on) row.on = true;
+        persist();
+        render();
+      }, "选择模型");
+      line.appendChild(sel);
+
+      const noteChip = makeChip(
+        row.note || "备注",
+        row.note ? `${row.note}\n（点击编辑）` : "点击添加备注",
+        !!row.note
+      );
+      css(noteChip, {
+        flex: "0 0 92px",
+        width: "92px",
+        overflow: "hidden",
+        textOverflow: "ellipsis",
+        textAlign: "center",
+      });
+      noteChip.addEventListener("click", () =>
+        openNoteEditor(row, () => {
+          persist();
+          render();
+        })
+      );
+      line.appendChild(noteChip);
+
+      const del = makeDel("删除这一行");
+      del.addEventListener("click", () => {
+        state.rows.splice(i, 1);
+        if (!state.rows.length) state.rows.push({ on: true, model: "", note: "" });
+        if (!state.rows.some((r) => r.on)) state.rows[0].on = true;
+        persist();
+        render();
+      });
+      line.appendChild(del);
+      root.appendChild(line);
+    });
+
+    const footer = document.createElement("div");
+    css(footer, {
+      display: "flex",
+      alignItems: "center",
+      gap: "6px",
+      height: `${FOOT_H}px`,
+      width: "100%",
+      marginTop: "2px",
+      borderTop: "1px solid var(--border-color, #3a3a3a)",
+      paddingTop: "4px",
+      boxSizing: "border-box",
+      overflow: "hidden",
+    });
+
+    const add = document.createElement("div");
+    add.textContent = "+ 模型";
+    css(add, {
+      flex: "0 0 auto",
+      height: "19px",
+      lineHeight: "17px",
+      padding: "0 8px",
+      fontSize: "10px",
+      borderRadius: "10px",
+      border: "1px solid var(--border-color, #4a4a4a)",
+      color: "var(--input-text, #ddd)",
+      cursor: "pointer",
+      userSelect: "none",
+    });
+    add.addEventListener("click", () => {
+      const used = new Set(state.rows.map((r) => r.model));
+      const def = models.find((m) => !used.has(m)) || models[0] || "";
+      state.rows.push({ on: false, model: def, note: "" });
+      persist();
+      render();
+    });
+    footer.appendChild(add);
+
+    if (dtypeW) {
+      const dt = document.createElement("select");
+      css(dt, {
+        flex: "0 0 auto",
+        height: "19px",
+        width: "86px",
+        fontSize: "10px",
+        color: "var(--descrip-text, #aaa)",
+        background: "var(--comfy-input-bg, #1e1e1e)",
+        border: "1px solid var(--border-color, #3a3a3a)",
+        borderRadius: "4px",
+        outline: "none",
+      });
+      for (const v of dtypeW.options?.values || ["default"]) {
+        const o = document.createElement("option");
+        o.value = v;
+        o.textContent = v;
+        if (v === dtypeW.value) o.selected = true;
+        dt.appendChild(o);
+      }
+      dt.title = "weight_dtype（对本次所有模型生效）";
+      dt.addEventListener("change", () => {
+        dtypeW.value = dt.value;
+        dtypeW.callback?.(dt.value);
+        app.graph.setDirtyCanvas(true, true);
+      });
+      footer.appendChild(dt);
+    }
+
+    const n = state.rows.filter((r) => r.on).length;
+    const hint = document.createElement("span");
+    hint.textContent = `${n} 个模型`;
+    css(hint, {
+      flex: "1 1 auto",
+      minWidth: "0",
+      fontSize: "10px",
+      color: n ? "#6fcf97" : "#e07a7a",
+      textAlign: "right",
+      whiteSpace: "nowrap",
+    });
+    footer.appendChild(hint);
+    root.appendChild(footer);
+    relayout(node, state.rows.length, 430);
+  };
+
+  node.__multiState = { state, parse: parseModelRows, render };
+  render();
+}
+
+/* ================= 多 LoRA 栈加载器 ================= */
+
+const parseStackRows = (raw) => {
+  let arr = [];
+  try {
+    arr = JSON.parse(raw || "[]");
+  } catch (e) {
+    arr = [];
+  }
+  if (!Array.isArray(arr)) arr = [];
+  return arr
+    .map((r) => {
+      if (!r || typeof r !== "object") return null;
+      const loras = (Array.isArray(r.loras) ? r.loras : [])
+        .filter((l) => l && typeof l.lora === "string" && l.lora.trim())
+        .map((l) => ({
+          on: l.on !== false,
+          lora: l.lora,
+          strength: Number.isFinite(Number(l.strength)) ? Number(l.strength) : 1,
+          strength_clip: Number.isFinite(Number(l.strength_clip))
+            ? Number(l.strength_clip)
+            : Number.isFinite(Number(l.strength))
+            ? Number(l.strength)
+            : 1,
+        }));
+      if (!loras.length) return null;
+      return {
+        on: !!r.on,
+        name: typeof r.name === "string" ? r.name : "",
+        open: r.open !== false,
+        loras,
+      };
+    })
+    .filter(Boolean);
+};
+
+const serializeStackRows = (rows) =>
+  JSON.stringify(
+    rows.map((r) => ({
+      on: !!r.on,
+      name: r.name || "",
+      open: r.open !== false,
+      loras: r.loras.map((l) => ({
+        on: l.on !== false,
+        lora: l.lora,
+        strength: Number(l.strength),
+        strength_clip: Number(l.strength_clip),
+      })),
+    }))
+  );
+
+function initMultiLora(node) {
+  const base = baseNodeSetup(node, "multi_lora_ui");
+  if (!base) return;
+  const { cfg, root } = base;
+
+  const state = { rows: parseStackRows(cfg.value) };
+  if (!state.rows.length) state.rows = [{ on: true, name: "", open: true, loras: [] }];
+
+  const persist = () => {
+    cfg.value = serializeStackRows(state.rows);
+    cfg.callback?.(cfg.value);
+    app.graph.setDirtyCanvas(true, true);
+  };
+
+  /** 折叠的栈只占一行，展开的栈头 + 每条 LoRA 各占一行 */
+  const unitsOf = () =>
+    state.rows.reduce((n, r) => n + 1 + (r.open === false ? 0 : r.loras.length), 0);
+
+  const render = async () => {
+    const allLoras = await getLoras();
+    node.__units = unitsOf();
+    root.innerHTML = "";
+
+    state.rows.forEach((stack, i) => {
+      /* ---------- 栈头 ---------- */
+      const head = document.createElement("div");
+      css(head, {
+        display: "flex",
+        alignItems: "center",
+        gap: "5px",
+        height: `${ROW_H}px`,
+        width: "100%",
+        boxSizing: "border-box",
+        borderTop: i ? "1px solid var(--border-color, #2f2f2f)" : "none",
+      });
+
+      const cb = makeCheckbox(stack.on, stack.on ? "已勾选：本次会跑这个栈" : "勾选后本次一起跑");
+      cb.addEventListener("click", () => {
+        if (stack.on && state.rows.filter((r) => r.on).length <= 1) return;
+        stack.on = !stack.on;
+        persist();
+        render();
+      });
+      head.appendChild(cb);
+
+      const caret = document.createElement("div");
+      const nLora = stack.loras.length;
+      const enabledLoras = stack.loras.filter((l) => l.on !== false);
+      // 一个栈里叠多个高强度的 LoRA 很容易崩画面，给出提示
+      const risky =
+        enabledLoras.length >= 3 ||
+        (enabledLoras.length >= 2 && enabledLoras.every((l) => Math.abs(Number(l.strength)) >= 0.9));
+      caret.textContent = (stack.open === false ? "▸" : "▾") + (nLora ? ` ${nLora}` : "") + (risky ? "⚠" : "");
+      css(caret, {
+        flex: "0 0 26px",
+        height: "18px",
+        lineHeight: "16px",
+        textAlign: "center",
+        fontSize: "10px",
+        color: risky ? "#e0a24a" : "var(--descrip-text, #aaa)",
+        cursor: "pointer",
+        userSelect: "none",
+        borderRadius: "4px",
+        border: "1px solid " + (risky ? "#8a6420" : "var(--border-color, #3a3a3a)"),
+      });
+      caret.title =
+        (stack.open === false ? "展开这组 LoRA" : "折叠这组 LoRA") +
+        (risky ? `\n⚠ 这个栈同时叠了 ${enabledLoras.length} 个 LoRA，都是高强度，画面容易崩` : "");
+      caret.addEventListener("click", () => {
+        stack.open = stack.open === false;
+        persist();
+        render();
+      });
+      head.appendChild(caret);
+
+      const nameInput = document.createElement("input");
+      nameInput.type = "text";
+      nameInput.value = stack.name || "";
+      nameInput.placeholder = nLora
+        ? stack.loras
+            .filter((l) => l.on !== false)
+            .map((l) => baseName(l.lora).replace(/\.safetensors$/, ""))
+            .join("+")
+        : "栈名（可选，会进文件名）";
+      css(nameInput, {
+        flex: "1 1 auto",
+        minWidth: "0",
+        height: "20px",
+        fontSize: "11px",
+        padding: "0 5px",
+        background: "var(--comfy-input-bg, #1e1e1e)",
+        color: "var(--input-text, #ddd)",
+        border: "1px solid var(--border-color, #3a3a3a)",
+        borderRadius: "4px",
+        outline: "none",
+      });
+      nameInput.title = "这个栈的名字（留空则用 LoRA 文件名拼接），会出现在图片文件名里";
+      nameInput.addEventListener("input", () => {
+        stack.name = nameInput.value;
+      });
+      nameInput.addEventListener("change", () => {
+        stack.name = nameInput.value.trim();
+        persist();
+      });
+      nameInput.addEventListener("pointerdown", (e) => e.stopPropagation());
+      nameInput.addEventListener("keydown", (e) => e.stopPropagation());
+      head.appendChild(nameInput);
+
+      const addLora = document.createElement("div");
+      addLora.textContent = "＋LoRA";
+      css(addLora, {
+        flex: "0 0 auto",
+        height: "18px",
+        lineHeight: "16px",
+        padding: "0 6px",
+        fontSize: "10px",
+        borderRadius: "9px",
+        border: "1px solid var(--border-color, #4a4a4a)",
+        color: "var(--input-text, #ddd)",
+        cursor: "pointer",
+        userSelect: "none",
+      });
+      addLora.title = "给这个栈再加一条 LoRA";
+      addLora.addEventListener("click", () => {
+        const used = new Set(stack.loras.map((l) => l.lora));
+        const def = allLoras.find((l) => !used.has(l)) || allLoras[0] || "";
+        stack.loras.push({ on: true, lora: def, strength: 1, strength_clip: 1 });
+        stack.open = true;
+        persist();
+        render();
+      });
+      head.appendChild(addLora);
+
+      const delStack = makeDel("删除这个栈");
+      delStack.addEventListener("click", () => {
+        state.rows.splice(i, 1);
+        if (!state.rows.length) state.rows.push({ on: true, name: "", open: true, loras: [] });
+        if (!state.rows.some((r) => r.on)) state.rows[0].on = true;
+        persist();
+        render();
+      });
+      head.appendChild(delStack);
+      root.appendChild(head);
+
+      /* ---------- 栈内的 LoRA 行 ---------- */
+      if (stack.open === false) return;
+
+      stack.loras.forEach((entry, j) => {
+        const line = document.createElement("div");
+        css(line, {
+          display: "flex",
+          alignItems: "center",
+          gap: "5px",
+          height: `${ROW_H}px`,
+          width: "100%",
+          boxSizing: "border-box",
+          paddingLeft: "14px",
+        });
+
+        const lcb = makeCheckbox(entry.on !== false, "这条 LoRA 是否生效");
+        lcb.addEventListener("click", () => {
+          entry.on = entry.on === false;
+          persist();
+          render();
+        });
+        line.appendChild(lcb);
+
+        const sel = makeSelect(allLoras, entry.lora, (val) => {
+          entry.lora = val;
+          persist();
+          render();
+        }, "选择 LoRA");
+        line.appendChild(sel);
+
+        line.appendChild(
+          makeNum(entry.strength, "模型强度 strength_model", (v) => {
+            entry.strength = v;
+            persist();
+          })
+        );
+        line.appendChild(
+          makeNum(entry.strength_clip, "CLIP 强度 strength_clip", (v) => {
+            entry.strength_clip = v;
+            persist();
+          })
+        );
+
+        const del = makeDel("删除这条 LoRA");
+        del.addEventListener("click", () => {
+          stack.loras.splice(j, 1);
+          persist();
+          render();
+        });
+        line.appendChild(del);
+        root.appendChild(line);
+      });
+    });
+
+    /* ---------- 页脚 ---------- */
+    const footer = document.createElement("div");
+    css(footer, {
+      display: "flex",
+      alignItems: "center",
+      gap: "6px",
+      height: `${FOOT_H}px`,
+      width: "100%",
+      marginTop: "2px",
+      borderTop: "1px solid var(--border-color, #3a3a3a)",
+      paddingTop: "4px",
+      boxSizing: "border-box",
+      overflow: "hidden",
+    });
+
+    const add = document.createElement("div");
+    add.textContent = "+ 栈";
+    css(add, {
+      flex: "0 0 auto",
+      height: "19px",
+      lineHeight: "17px",
+      padding: "0 8px",
+      fontSize: "10px",
+      borderRadius: "10px",
+      border: "1px solid var(--border-color, #4a4a4a)",
+      color: "var(--input-text, #ddd)",
+      cursor: "pointer",
+      userSelect: "none",
+    });
+    add.title = "新增一个栈（一个栈就是一个组合）";
+    add.addEventListener("click", () => {
+      const prev = state.rows[state.rows.length - 1];
+      state.rows.push({
+        on: false,
+        name: "",
+        open: true,
+        loras: prev ? JSON.parse(JSON.stringify(prev.loras)) : [],
+      });
+      persist();
+      render();
+    });
+    footer.appendChild(add);
+
+    // 一键把“一个栈里叠了多条 LoRA”拆成“每条 LoRA 一个栈”（做对比矩阵用）
+    const multi = state.rows.filter((r) => r.loras.filter((l) => l.on !== false).length > 1);
+    const explode = document.createElement("div");
+    explode.textContent = "拆成单 LoRA";
+    css(explode, {
+      flex: "0 0 auto",
+      height: "19px",
+      lineHeight: "17px",
+      padding: "0 8px",
+      fontSize: "10px",
+      borderRadius: "10px",
+      border: "1px solid " + (multi.length ? "var(--border-color, #4a4a4a)" : "transparent"),
+      color: multi.length ? "var(--input-text, #ddd)" : "var(--descrip-text, #666)",
+      cursor: multi.length ? "pointer" : "default",
+      userSelect: "none",
+    });
+    explode.title = multi.length
+      ? `把 ${multi.length} 个“多条 LoRA 叠加”的栈拆成每条 LoRA 一个栈（栈内叠加 → 各自成组）`
+      : "当前没有叠加多条 LoRA 的栈";
+    explode.addEventListener("click", () => {
+      if (!multi.length) return;
+      const total = multi.reduce((n, r) => n + r.loras.filter((l) => l.on !== false).length, 0);
+      if (!window.confirm(`将把 ${multi.length} 个叠加栈拆成 ${total} 个“单 LoRA 栈”，原叠加配置会被替换，继续？`)) return;
+      const next = [];
+      for (const s of state.rows) {
+        const enabled = s.loras.filter((l) => l.on !== false);
+        if (enabled.length <= 1) {
+          next.push(s);
+          continue;
+        }
+        enabled.forEach((l) => {
+          next.push({
+            on: s.on,
+            name: "",
+            open: false,
+            loras: [{ on: true, lora: l.lora, strength: l.strength, strength_clip: l.strength_clip }],
+          });
+        });
+      }
+      state.rows = next;
+      persist();
+      render();
+    });
+    footer.appendChild(explode);
+
+    const m = state.rows.filter((r) => r.on).length;
+    const n = upstreamModelCount(node);
+    const total = n * m;
+    const riskyStacks = state.rows.filter((r) => {
+      if (!r.on) return false;
+      const e = r.loras.filter((l) => l.on !== false);
+      return e.length >= 3 || (e.length >= 2 && e.every((l) => Math.abs(Number(l.strength)) >= 0.9));
+    }).length;
+    const hint = document.createElement("span");
+    hint.textContent = m
+      ? `${n} 模型 × ${m} 组合 = ${total} 张` + (riskyStacks ? `  ⚠${riskyStacks} 叠加` : "")
+      : "没有启用任何组合";
+    css(hint, {
+      flex: "1 1 auto",
+      minWidth: "0",
+      fontSize: "10px",
+      color: m ? (riskyStacks ? "#e0a24a" : "#6fcf97") : "#e07a7a",
+      textAlign: "right",
+      whiteSpace: "nowrap",
+    });
+    hint.title =
+      `上游勾选 ${n} 个模型，本节点勾选 ${m} 个组合（每行=1个组合），共 ${total} 张\n` +
+      "同一行里勾了多条 LoRA 时，它们是叠加生效、只出 1 张；" +
+      "想让每条 LoRA 各出一张，用「拆成单 LoRA」" +
+      (riskyStacks ? `\n⚠ ${riskyStacks} 个组合里同时叠了多个高强度 LoRA，容易出崩坏图` : "");
+    footer.appendChild(hint);
+    root.appendChild(footer);
+    relayout(node, unitsOf(), 520);
+  };
+
+  node.__multiState = { state, parse: parseStackRows, render };
+  render();
+}
+
+app.registerExtension({
+  name: "nick.multi-model-loader",
+  async beforeRegisterNodeDef(nodeType, nodeData) {
+    if (nodeData?.name === MULTI_MODEL) bindLifecycle(nodeType, initMultiModel);
+    if (nodeData?.name === MULTI_LORA) bindLifecycle(nodeType, initMultiLora);
+  },
+});

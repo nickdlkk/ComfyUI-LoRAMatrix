@@ -1,0 +1,16 @@
+[project]
+name = "comfyui-loramatrix"
+description = "Run multiple models x multiple LoRA combinations in a single ComfyUI queue run (native list broadcast)."
+version = "0.1.0"
+license = { text = "MIT" }
+requires-python = ">=3.9"
+dependencies = []
+
+[project.urls]
+Repository = "https://github.com/nickdlkk/ComfyUI-LoRAMatrix"
+
+[tool.comfy]
+# 发布到 ComfyUI Registry 时再填 https://registry.comfy.org 上申请的 publisher id
+# PublisherId = ""
+DisplayName = "ComfyUI-LoRAMatrix"
+Icon = ""

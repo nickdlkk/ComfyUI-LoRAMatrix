@@ -1,0 +1,146 @@
+{
+  "1": {
+    "class_type": "UNETMultiLoader",
+    "_meta": {
+      "title": "多模型加载器（多选）"
+    },
+    "inputs": {
+      "weight_dtype": "default",
+      "config": "[{\"on\": true, \"model\": \"Moss_image/Moss-Photographic_sftInt810_int8-25步★★★.safetensors\", \"note\": \"\"}, {\"on\": true, \"model\": \"Moss_image/Moss-dirtyMossV2_int8_convrot-25步★★★★.safetensors\", \"note\": \"\"}]"
+    }
+  },
+  "2": {
+    "class_type": "MOSSMultiLoraStackLoader",
+    "_meta": {
+      "title": "多 LoRA 栈加载器（每行 = 1 个组合）"
+    },
+    "inputs": {
+      "model": [
+        "1",
+        0
+      ],
+      "model_name": [
+        "1",
+        1
+      ],
+      "config": "[{\"on\": true, \"name\": \"yq\", \"open\": false, \"loras\": [{\"on\": true, \"lora\": \"Moss_image/moss-yq_c1-st6000.safetensors\", \"strength\": 0.8, \"strength_clip\": 0.8}]}, {\"on\": true, \"name\": \"cnn\", \"open\": false, \"loras\": [{\"on\": true, \"lora\": \"Moss_image/moss-cnn_c1-st7000.safetensors\", \"strength\": 0.8, \"strength_clip\": 0.8}]}]"
+    }
+  },
+  "3": {
+    "class_type": "CLIPLoader",
+    "inputs": {
+      "clip_name": "qwen/qwen3.5_9b_ultra_uncensored_heretic_int8_convrot.safetensors",
+      "type": "moss_image"
+    }
+  },
+  "4": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {
+      "clip": [
+        "3",
+        0
+      ],
+      "text": "a photo of a woman standing in a sunlit hallway, 85mm lens"
+    }
+  },
+  "5": {
+    "class_type": "CLIPTextEncode",
+    "inputs": {
+      "clip": [
+        "3",
+        0
+      ],
+      "text": "blurry, low quality, watermark, text"
+    }
+  },
+  "6": {
+    "class_type": "EmptyLatentImage",
+    "inputs": {
+      "width": 512,
+      "height": 768,
+      "batch_size": 1
+    }
+  },
+  "7": {
+    "class_type": "KSampler",
+    "inputs": {
+      "model": [
+        "2",
+        0
+      ],
+      "seed": 666,
+      "steps": 12,
+      "cfg": 2.5,
+      "sampler_name": "er_sde",
+      "scheduler": "simple",
+      "positive": [
+        "4",
+        0
+      ],
+      "negative": [
+        "5",
+        0
+      ],
+      "latent_image": [
+        "6",
+        0
+      ],
+      "denoise": 1.0
+    }
+  },
+  "8": {
+    "class_type": "VAELoader",
+    "inputs": {
+      "vae_name": "flux2-vae.safetensors"
+    }
+  },
+  "9": {
+    "class_type": "VAEDecode",
+    "inputs": {
+      "samples": [
+        "7",
+        0
+      ],
+      "vae": [
+        "8",
+        0
+      ]
+    }
+  },
+  "10": {
+    "class_type": "SaveImage",
+    "inputs": {
+      "images": [
+        "9",
+        0
+      ],
+      "filename_prefix": "modelradio_example"
+    }
+  },
+  "11": {
+    "class_type": "ImageGridFromList",
+    "_meta": {
+      "title": "批次总览拼接（列表）"
+    },
+    "inputs": {
+      "images": [
+        "9",
+        0
+      ],
+      "columns": 2,
+      "padding": 8,
+      "cell_scale": 1.0,
+      "background": "#101010"
+    }
+  },
+  "12": {
+    "class_type": "SaveImage",
+    "inputs": {
+      "images": [
+        "11",
+        0
+      ],
+      "filename_prefix": "modelradio_example_grid"
+    }
+  }
+}
