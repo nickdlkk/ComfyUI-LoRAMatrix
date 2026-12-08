@@ -9,6 +9,8 @@
  */
 
 import { app } from "../../scripts/app.js";
+import { api } from "../../scripts/api.js";
+import { MODE_BATCH, MODE_SPLIT, buildSplitPrompts } from "./split_batch.js";
 
 const ROW_H = 26;
 const FOOT_H = 28;
@@ -870,6 +872,54 @@ function initMultiLora(node) {
       overflow: "hidden",
     });
 
+    /* ---------- 模式切换：批量 / 分批（边跑边发） ---------- */
+    const mode = node.properties?.comboMode === MODE_SPLIT ? MODE_SPLIT : MODE_BATCH;
+    const seg = document.createElement("div");
+    css(seg, {
+      flex: "0 0 auto",
+      display: "flex",
+      height: "19px",
+      borderRadius: "10px",
+      border: "1px solid var(--border-color, #4a4a4a)",
+      overflow: "hidden",
+      userSelect: "none",
+    });
+    const mkSeg = (label, value, title) => {
+      const el = document.createElement("div");
+      const active = mode === value;
+      el.textContent = label;
+      css(el, {
+        height: "100%",
+        lineHeight: "17px",
+        padding: "0 7px",
+        fontSize: "10px",
+        cursor: "pointer",
+        color: active ? "#0d0d0d" : "var(--input-text, #ddd)",
+        background: active ? (value === MODE_SPLIT ? "#e0a24a" : "#6fcf97") : "transparent",
+        whiteSpace: "nowrap",
+      });
+      el.title = title;
+      el.addEventListener("click", () => {
+        if ((node.properties?.comboMode || MODE_BATCH) === value) return;
+        node.properties = node.properties || {};
+        node.properties.comboMode = value;
+        app.graph.setDirtyCanvas(true, true);
+        render();
+      });
+      return el;
+    };
+    seg.appendChild(
+      mkSeg("批量", MODE_BATCH, "一次 Run 跑完全部组合，发送节点在最后统一执行（结果会累加在一个预览里）")
+    );
+    seg.appendChild(
+      mkSeg(
+        "边跑边发",
+        MODE_SPLIT,
+        "点 Queue 时按组合拆成 N 个单组合任务依次入队：每张生成完立刻执行发送，不用等全部跑完"
+      )
+    );
+    footer.appendChild(seg);
+
     const add = document.createElement("div");
     add.textContent = "+ 栈";
     css(add, {
@@ -952,8 +1002,10 @@ function initMultiLora(node) {
       return e.length >= 3 || (e.length >= 2 && e.every((l) => Math.abs(Number(l.strength)) >= 0.9));
     }).length;
     const hint = document.createElement("span");
+    const splitOn = (node.properties?.comboMode || MODE_BATCH) === MODE_SPLIT;
     hint.textContent = m
-      ? `${n} 模型 × ${m} 组合 = ${total} 张` + (riskyStacks ? `  ⚠${riskyStacks} 叠加` : "")
+      ? `${n} 模型 × ${m} 组合 = ${total} ${splitOn ? "个任务·边跑边发" : "张"}` +
+        (riskyStacks ? `  ⚠${riskyStacks} 叠加` : "")
       : "没有启用任何组合";
     css(hint, {
       flex: "1 1 auto",
@@ -977,10 +1029,79 @@ function initMultiLora(node) {
   render();
 }
 
+/* ---------------- 分批提交（边跑边发）：拦截 Queue ----------------
+ * ComfyUI 是节点级调度：批量跑时发送节点必须等上游 N 项全部算完。
+ * 打开「边跑边发」后，Queue 被接管：把当前图拆成 N 个单组合 prompt 依次入队，
+ * 每个任务生成完立刻执行自己的发送节点。
+ */
+let queueHookInstalled = false;
+
+function splitModeNodes() {
+  return (app.graph?._nodes || []).filter(
+    (n) => n?.type === MULTI_LORA && n?.properties?.comboMode === MODE_SPLIT
+  );
+}
+
+function installQueueHook() {
+  if (queueHookInstalled || !api || typeof api.queuePrompt !== "function") return;
+  queueHookInstalled = true;
+  const orig = api.queuePrompt.bind(api);
+
+  api.queuePrompt = async function (number, wf, opts) {
+    let nodes = [];
+    try {
+      nodes = splitModeNodes();
+    } catch (e) {
+      nodes = [];
+    }
+    if (!nodes.length || !wf || !wf.output) return orig(number, wf, opts);
+
+    const variants = buildSplitPrompts(wf.output);
+    if (variants.length <= 1) return orig(number, wf, opts);
+
+    const ids = [];
+    for (let i = 0; i < variants.length; i++) {
+      const v = variants[i];
+      const body = {
+        client_id: api.clientId ?? "",
+        prompt: v.prompt,
+        extra_data: {
+          comfy_usage_source: "comfyui-frontend",
+          extra_pnginfo: { workflow: wf.workflow },
+        },
+      };
+      const resp = await api.fetchApi("/prompt", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const text = await resp.text();
+      if (resp.status !== 200) {
+        throw new Error(`分批提交失败（第 ${i + 1}/${variants.length} 个，${resp.status}）：${String(text).slice(0, 300)}`);
+      }
+      let pid = null;
+      try {
+        pid = JSON.parse(text).prompt_id;
+      } catch (e) {
+        pid = null;
+      }
+      ids.push(pid);
+    }
+    for (const n of nodes) {
+      n.__splitCount = ids.length;
+      app.graph.setDirtyCanvas(true, true);
+    }
+    console.log(`[MultiNodes] 已分批入队 ${ids.length} 个任务（每张生成完立刻发送）`, ids);
+    return { prompt_id: ids[0], number: 0, node_errors: {} };
+  };
+  console.log("[MultiNodes] 已接管 Queue：边跑边发模式可用");
+}
+
 app.registerExtension({
   name: "nick.multi-model-loader",
   async beforeRegisterNodeDef(nodeType, nodeData) {
     if (nodeData?.name === MULTI_MODEL) bindLifecycle(nodeType, initMultiModel);
     if (nodeData?.name === MULTI_LORA) bindLifecycle(nodeType, initMultiLora);
+    if (nodeData?.name === MULTI_LORA) installQueueHook();
   },
 });

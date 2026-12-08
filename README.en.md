@@ -85,6 +85,28 @@ curl -X POST http://127.0.0.1:8188/prompt \
 
 ---
 
+## Two run modes: Batch / Send-as-you-go
+
+The LoRA node footer has a mode switch (`批量` green / `边跑边发` orange), saved with the workflow.
+
+| Mode | What one Queue press does | When the sender node runs |
+|---|---|---|
+| **Batch** (default) | One prompt; the chain is list-broadcast N times | Only after *all* images exist (N sends, concurrent) |
+| **Send-as-you-go** | Split into **N single-combination prompts** queued in order | Right after each task finishes generating |
+
+Why batch mode cannot send "one by one": ComfyUI schedules **nodes**, not combination items. An upstream node must produce all N items and merge them into an N-length list before the next node is scheduled — so the sender is always after every sampling pass.
+
+With "send-as-you-go" enabled:
+
+- one Queue press queues N tasks (the remaining ones can be cancelled)
+- each task runs 1 model + 1 combination; filenames get `_c00`, `_c01`… suffixes
+- previews are spread across N tasks (no single overview) — switch back to batch for an overview
+- front-end only (`web/multi_nodes.js` + `web/split_batch.js`): no core changes, no changes to the sender plugin
+
+> Note: the third-party `ComfyUI-Telegram-Sender` has a **global 4-slot upload cap**. In batch mode, more than 4 combinations raise `UploadCapacityError` on the 5th image and fail the whole prompt. Use "send-as-you-go", or raise its `_image_slots = threading.BoundedSemaphore(4)`.
+
+---
+
 ## ⚠️ The one semantic that matters
 
 **One row (one stack) = one combination. Multiple LoRAs inside the same row are applied *stacked* and produce a single image.**
