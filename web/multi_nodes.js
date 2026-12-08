@@ -782,6 +782,7 @@ function initMultiModel(node) {
   const render = async () => {
     const models = await getModels();
     node.__units = state.rows.length;
+    const keepScroll = root.scrollTop || 0;   // 重建 DOM 会清零滚动条
     root.innerHTML = "";
 
     state.rows.forEach((row, i) => {
@@ -924,6 +925,7 @@ function initMultiModel(node) {
     });
     footer.appendChild(hint);
     mountFooter(wrap, footer);
+    root.scrollTop = keepScroll;              // 重建 DOM 会清零滚动条，勾选后保持原位
     relayout(node, state.rows.length, 430);
   };
 
@@ -1003,6 +1005,7 @@ function initMultiLora(node) {
   const render = async () => {
     const allLoras = await getLoras();
     node.__units = unitsOf();
+    const keepScroll = root.scrollTop || 0;   // 重建 DOM 会清零滚动条
     root.innerHTML = "";
 
     state.rows.forEach((stack, i) => {
@@ -1350,6 +1353,7 @@ function initMultiLora(node) {
       (riskyStacks ? `\n⚠ ${riskyStacks} 个组合里同时叠了多个高强度 LoRA，容易出崩坏图` : "");
     footer.appendChild(hint);
     mountFooter(wrap, footer);
+    root.scrollTop = keepScroll;              // 重建 DOM 会清零滚动条，勾选后保持原位
     relayout(node, unitsOf(), 520);
   };
 
