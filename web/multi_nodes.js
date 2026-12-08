@@ -679,6 +679,39 @@ function makeSelectAllBtn(rows, persist, render) {
   return el;
 }
 
+/** 「全部展开 / 全部收缩」按钮（只管 LoRA 栈的 open 状态，不改勾选） */
+function makeExpandAllBtn(rows, persist, render) {
+  const el = document.createElement("div");
+  const total = rows.length;
+  const allOpen = total > 0 && rows.every((r) => r.open !== false);
+  el.textContent = allOpen ? "全部收缩" : "全部展开";
+  css(el, {
+    flex: "0 0 auto",
+    height: "19px",
+    lineHeight: "17px",
+    padding: "0 8px",
+    fontSize: "10px",
+    borderRadius: "10px",
+    border: "1px solid var(--border-color, #4a4a4a)",
+    color: "var(--input-text, #ddd)",
+    cursor: "pointer",
+    whiteSpace: "nowrap",
+    userSelect: "none",
+  });
+  el.title = allOpen
+    ? `把 ${total} 个栈全部折叠（只显示栈头，不影响勾选）`
+    : `展开全部 ${total} 个栈，显示每条 LoRA（不影响勾选）`;
+  el.addEventListener("pointerdown", (e) => e.stopPropagation());
+  el.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const next = !allOpen;
+    rows.forEach((r) => (r.open = next));
+    persist();
+    render();
+  });
+  return el;
+}
+
 function mountFooter(wrap, footer) {
   if (!wrap) return;
   if (wrap.__footer && wrap.__footer !== footer) wrap.__footer.remove();
@@ -1250,6 +1283,7 @@ function initMultiLora(node) {
     );
     footer.appendChild(seg);
     footer.appendChild(makeSelectAllBtn(state.rows, persist, render));
+    footer.appendChild(makeExpandAllBtn(state.rows, persist, render));
 
     const add = document.createElement("div");
     add.textContent = "+ 栈";
