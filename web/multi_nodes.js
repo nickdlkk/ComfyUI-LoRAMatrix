@@ -18,7 +18,7 @@ const PAD_TOP = 6;
 /** 自动增长时最多一次性长到多少行（用户手动拖拽不受此限制） */
 const MAX_VISIBLE_ROWS = 16;
 /** 节点标题栏 + 内边距占用的高度 */
-const NODE_CHROME_H = 36;
+const NODE_CHROME_H = 30;
 /** 内容区最小高度（3 行 + 页脚） */
 const MIN_BODY_H = PAD_TOP + 3 * ROW_H + FOOT_H;
 const MISSING_MARK = "  ⚠ 缺失";
@@ -609,24 +609,44 @@ function baseNodeSetup(node, domName) {
    * 高度跟随节点：用户拖大 → 显示更多行；拖小 → 内部滚动条。
    * 自动增长（行数变化）走 relayout，上限 MAX_VISIBLE_ROWS 行。
    */
+  /**
+   * 只读我们自己的状态，绝不读 node.size —— 否则和 ComfyUI 的布局互相喂高度，
+   * 会出现「节点一直被 resize」的无限循环（v0.3.2 实测过）。
+   */
   dom.computeSize = function (width) {
-    const fromNode = Math.max(MIN_BODY_H, (node.size?.[1] || 0) - NODE_CHROME_H);
-    return [width, Math.max(fromNode, node.__bodyH || 0)];
+    return [width, Math.max(MIN_BODY_H, node.__bodyH || MIN_BODY_H)];
   };
 
-  /* 用户手动拖拽改尺寸 —— 记住并让 DOM 区域跟着变 */
+  /**
+   * 只有「用户按住鼠标拖节点角」才跟随高度。
+   * 程序性布局（ComfyUI 自己 setSize / computeSize）一律忽略 —— 这是防死循环的关键：
+   * 只要不把外部的 node.size 读回来写进 DOM，就不存在高度反馈环。
+   */
   const origResize = node.onResize;
   node.onResize = function (size) {
     const res = origResize ? origResize.apply(this, arguments) : undefined;
-    if (node.__settingSize) return res; // 我们自己的 setSize 不算手动
+    if (node.__settingSize) return res; // 我们自己的 setSize
+    if (!isUserDragging(this)) return res; // 程序布局：不动
+    const target = Math.max(MIN_BODY_H, size[1] - NODE_CHROME_H);
+    if (!Number.isFinite(target)) return res;
+    if (Math.abs(target - (node.__bodyH || 0)) < 1) return res; // 幂等
     node.__manual = true;
-    setBodyHeight(node, Math.max(MIN_BODY_H, size[1] - NODE_CHROME_H));
+    setBodyHeight(node, target);
     return res;
   };
 
   node.__wrap = wrap;
   node.__root = root;
   return { cfg, dtypeW, root, wrap, dom };
+}
+
+/** 用户是否正按住鼠标拖这个节点（LiteGraph: canvas.resizing_node，或鼠标左键按下） */
+function isUserDragging(node) {
+  const canvas = app?.canvas;
+  if (!canvas) return false;
+  if (canvas.resizing_node === node) return true;
+  const buttons = canvas.pointer?.buttons;
+  return typeof buttons === "number" && buttons > 0;
 }
 
 /** 把「内容区」高度写进节点与 DOM，保证滚动条只在需要时出现 */
