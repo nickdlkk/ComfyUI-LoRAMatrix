@@ -15,8 +15,12 @@ import { MODE_BATCH, MODE_SPLIT, buildSplitPrompts } from "./split_batch.js";
 const ROW_H = 26;
 const FOOT_H = 28;
 const PAD_TOP = 6;
-/** 节点内最多直接显示多少行，超出的部分靠内部滚动条 */
+/** 自动增长时最多一次性长到多少行（用户手动拖拽不受此限制） */
 const MAX_VISIBLE_ROWS = 16;
+/** 节点标题栏 + 内边距占用的高度 */
+const NODE_CHROME_H = 36;
+/** 内容区最小高度（3 行 + 页脚） */
+const MIN_BODY_H = PAD_TOP + 3 * ROW_H + FOOT_H;
 const MISSING_MARK = "  ⚠ 缺失";
 
 let MODEL_CACHE = null;
@@ -601,11 +605,36 @@ function baseNodeSetup(node, domName) {
     getValue: () => "",
     setValue: () => {},
   });
+  /**
+   * 高度跟随节点：用户拖大 → 显示更多行；拖小 → 内部滚动条。
+   * 自动增长（行数变化）走 relayout，上限 MAX_VISIBLE_ROWS 行。
+   */
   dom.computeSize = function (width) {
-    const units = Math.min(node.__units || 1, MAX_VISIBLE_ROWS);
-    return [width, PAD_TOP + units * ROW_H + FOOT_H];
+    const fromNode = Math.max(MIN_BODY_H, (node.size?.[1] || 0) - NODE_CHROME_H);
+    return [width, Math.max(fromNode, node.__bodyH || 0)];
   };
+
+  /* 用户手动拖拽改尺寸 —— 记住并让 DOM 区域跟着变 */
+  const origResize = node.onResize;
+  node.onResize = function (size) {
+    const res = origResize ? origResize.apply(this, arguments) : undefined;
+    if (node.__settingSize) return res; // 我们自己的 setSize 不算手动
+    node.__manual = true;
+    setBodyHeight(node, Math.max(MIN_BODY_H, size[1] - NODE_CHROME_H));
+    return res;
+  };
+
+  node.__wrap = wrap;
+  node.__root = root;
   return { cfg, dtypeW, root, wrap, dom };
+}
+
+/** 把「内容区」高度写进节点与 DOM，保证滚动条只在需要时出现 */
+function setBodyHeight(node, h) {
+  const px = Math.max(MIN_BODY_H, Math.round(h));
+  node.__bodyH = px;
+  if (node.__wrap) node.__wrap.style.height = px + "px";
+  return px;
 }
 
 /** 页脚固定在节点底部（不跟着行一起滚） */
@@ -619,10 +648,16 @@ function mountFooter(wrap, footer) {
 function relayout(node, units, minW) {
   requestAnimationFrame(() => {
     const shown = Math.min(units, MAX_VISIBLE_ROWS);
-    const want = PAD_TOP + shown * ROW_H + FOOT_H;
+    const autoWant = PAD_TOP + shown * ROW_H + FOOT_H;
+    // 用户手动拖过尺寸就不再自动改高度（但仍然允许内容变多时长高）
+    let bodyH = node.__bodyH || 0;
+    if (!node.__manual || bodyH < MIN_BODY_H) bodyH = Math.max(bodyH, autoWant);
+    bodyH = setBodyHeight(node, bodyH);
     const w = Math.max(minW, node.size?.[0] || minW);
     const total = node.computeSize();
-    node.setSize([Math.max(w, total[0]), Math.max(want + 36, total[1])]);
+    node.__settingSize = true;
+    node.setSize([Math.max(w, total[0]), bodyH + NODE_CHROME_H]);
+    node.__settingSize = false;
     app.graph.setDirtyCanvas(true, true);
   });
 }
