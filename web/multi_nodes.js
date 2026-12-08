@@ -578,6 +578,8 @@ function baseNodeSetup(node, domName) {
     flexDirection: "column",
     width: "100%",
     height: "100%",
+    maxWidth: "100%",
+    maxHeight: "100%",
     boxSizing: "border-box",
     pointerEvents: "auto",
     fontFamily: "system-ui, sans-serif",
@@ -614,11 +616,19 @@ function baseNodeSetup(node, domName) {
 
   node.__wrap = wrap;
   node.__root = root;
+  /**
+   * 元素尺寸完全交给 ComfyUI：DOM widget 本身的 class 是 `size-full`
+   * （`.size-full{width:100%;height:100%}`），会填满节点里的插槽。
+   * 所以这里只做「最小高度」保护，绝不要写像素宽高 —— 写了就会盖掉 100%，
+   * 一旦算错余量就整段内容溢出到节点边框外。
+   */
   const origResize = node.onResize;
   node.onResize = function (size) {
-    if (size) size[1] = Math.max(MIN_BODY_H + NODE_CHROME_H, size[1]);
+    const minH = MIN_BODY_H + NODE_CHROME_H;
+    if (size && size[1] < minH) size[1] = minH;
+    if (this.size && this.size[1] < minH) this.size[1] = minH; // 拖不动的下限
     const res = origResize ? origResize.apply(this, arguments) : undefined;
-    fitToNode(this);
+    app.graph.setDirtyCanvas(true, true);
     return res;
   };
   return { cfg, dtypeW, root, wrap, dom };
@@ -676,17 +686,6 @@ function mountFooter(wrap, footer) {
   wrap.appendChild(footer);
 }
 
-/** 把 DOM 区域绝对尺寸对齐到节点（参考 vnccs_prompt_designer.js 的 fit） */
-function fitToNode(node) {
-  const wrap = node.__wrap;
-  if (!wrap) return;
-  // 再收 4px 余量：宁可底部留一点空隙，也不能让行文字溢出到节点边框外
-  const w = Math.max(120, (node.size?.[0] || 320) - 24);
-  const h = Math.max(MIN_BODY_H, (node.size?.[1] || 0) - NODE_CHROME_H - 4);
-  wrap.style.width = w + "px";
-  wrap.style.height = h + "px";
-}
-
 function relayout(node, units, minW) {
   requestAnimationFrame(() => {
     const shown = Math.min(units, MAX_VISIBLE_ROWS);
@@ -696,7 +695,6 @@ function relayout(node, units, minW) {
     const h = node.__laidOut ? Math.max(autoWant, node.size?.[1] || 0) : autoWant;
     node.__laidOut = true;
     node.setSize([w, h]);
-    fitToNode(node);
     app.graph.setDirtyCanvas(true, true);
   });
 }
