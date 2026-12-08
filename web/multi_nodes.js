@@ -15,6 +15,8 @@ import { MODE_BATCH, MODE_SPLIT, buildSplitPrompts } from "./split_batch.js";
 const ROW_H = 26;
 const FOOT_H = 28;
 const PAD_TOP = 6;
+/** 节点内最多直接显示多少行，超出的部分靠内部滚动条 */
+const MAX_VISIBLE_ROWS = 16;
 const MISSING_MARK = "  ⚠ 缺失";
 
 let MODEL_CACHE = null;
@@ -314,7 +316,7 @@ function groupedLabel(full) {
 
 function openSearchPicker({ items, value, onPick, title, used }) {
   const { overlay, box } = modalShell(560);
-  css(box, { padding: "12px 14px" });
+  css(box, { padding: "12px 14px", overflow: "hidden" });
 
   const head = document.createElement("div");
   head.textContent = `${title}（共 ${items.length} 个）`;
@@ -339,7 +341,8 @@ function openSearchPicker({ items, value, onPick, title, used }) {
   const list = document.createElement("div");
   css(list, {
     marginTop: "8px",
-    maxHeight: "54vh",
+    flex: "1 1 auto",
+    minHeight: "160px",
     overflowY: "auto",
     border: "1px solid var(--border-color, #3a3a3a)",
     borderRadius: "6px",
@@ -565,6 +568,18 @@ function baseNodeSetup(node, domName) {
   const nameW = node.widgets?.find((w) => w.name === "model_name");
   if (nameW) hideWidget(nameW);
 
+  const wrap = document.createElement("div");
+  css(wrap, {
+    display: "flex",
+    flexDirection: "column",
+    width: "100%",
+    height: "100%",
+    boxSizing: "border-box",
+    pointerEvents: "auto",
+    fontFamily: "system-ui, sans-serif",
+    overflow: "hidden",
+  });
+
   const root = document.createElement("div");
   css(root, {
     display: "flex",
@@ -572,27 +587,39 @@ function baseNodeSetup(node, domName) {
     width: "100%",
     boxSizing: "border-box",
     padding: `${PAD_TOP}px 4px 0 4px`,
-    pointerEvents: "auto",
-    fontFamily: "system-ui, sans-serif",
-    overflow: "hidden",
+    flex: "1 1 auto",
+    minHeight: "0",
+    overflowY: "auto",
+    overflowX: "hidden",
+    scrollbarWidth: "thin",
   });
+  wrap.appendChild(root);
 
-  const dom = node.addDOMWidget(domName, domName, root, {
+  const dom = node.addDOMWidget(domName, domName, wrap, {
     serialize: false,
     hideOnZoom: false,
     getValue: () => "",
     setValue: () => {},
   });
   dom.computeSize = function (width) {
-    const units = node.__units || 1;
+    const units = Math.min(node.__units || 1, MAX_VISIBLE_ROWS);
     return [width, PAD_TOP + units * ROW_H + FOOT_H];
   };
-  return { cfg, dtypeW, root, dom };
+  return { cfg, dtypeW, root, wrap, dom };
+}
+
+/** 页脚固定在节点底部（不跟着行一起滚） */
+function mountFooter(wrap, footer) {
+  if (!wrap) return;
+  if (wrap.__footer && wrap.__footer !== footer) wrap.__footer.remove();
+  wrap.__footer = footer;
+  wrap.appendChild(footer);
 }
 
 function relayout(node, units, minW) {
   requestAnimationFrame(() => {
-    const want = PAD_TOP + units * ROW_H + FOOT_H;
+    const shown = Math.min(units, MAX_VISIBLE_ROWS);
+    const want = PAD_TOP + shown * ROW_H + FOOT_H;
     const w = Math.max(minW, node.size?.[0] || minW);
     const total = node.computeSize();
     node.setSize([Math.max(w, total[0]), Math.max(want + 36, total[1])]);
@@ -668,7 +695,7 @@ const serializeModelRows = (rows) =>
 function initMultiModel(node) {
   const base = baseNodeSetup(node, "multi_model_ui");
   if (!base) return;
-  const { cfg, dtypeW, root } = base;
+  const { cfg, dtypeW, root, wrap } = base;
 
   const state = { rows: parseModelRows(cfg.value) };
   if (!state.rows.length) state.rows = [{ on: true, model: "", note: "" }];
@@ -823,7 +850,7 @@ function initMultiModel(node) {
       whiteSpace: "nowrap",
     });
     footer.appendChild(hint);
-    root.appendChild(footer);
+    mountFooter(wrap, footer);
     relayout(node, state.rows.length, 430);
   };
 
@@ -885,7 +912,7 @@ const serializeStackRows = (rows) =>
 function initMultiLora(node) {
   const base = baseNodeSetup(node, "multi_lora_ui");
   if (!base) return;
-  const { cfg, root } = base;
+  const { cfg, root, wrap } = base;
 
   const state = { rows: parseStackRows(cfg.value) };
   if (!state.rows.length) state.rows = [{ on: true, name: "", open: true, loras: [] }];
@@ -1248,7 +1275,7 @@ function initMultiLora(node) {
       "想让每条 LoRA 各出一张，用「拆成单 LoRA」" +
       (riskyStacks ? `\n⚠ ${riskyStacks} 个组合里同时叠了多个高强度 LoRA，容易出崩坏图` : "");
     footer.appendChild(hint);
-    root.appendChild(footer);
+    mountFooter(wrap, footer);
     relayout(node, unitsOf(), 520);
   };
 
