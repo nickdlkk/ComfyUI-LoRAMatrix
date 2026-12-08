@@ -599,62 +599,29 @@ function baseNodeSetup(node, domName) {
   });
   wrap.appendChild(root);
 
+  /**
+   * 参考 vnccs_prompt_designer.js：不覆盖 computeSize（覆盖它会让节点和布局互相喂高度，
+   * 一拖就无限拉长），只给 getMinHeight，然后把 DOM 元素的宽高「绝对值」赋成 node.size。
+   * 因为每次都是 set 而不是 +=，反馈环会立刻收敛。
+   */
   const dom = node.addDOMWidget(domName, domName, wrap, {
     serialize: false,
     hideOnZoom: false,
+    getMinHeight: () => MIN_BODY_H,
     getValue: () => "",
     setValue: () => {},
   });
-  /**
-   * 高度跟随节点：用户拖大 → 显示更多行；拖小 → 内部滚动条。
-   * 自动增长（行数变化）走 relayout，上限 MAX_VISIBLE_ROWS 行。
-   */
-  /**
-   * 只读我们自己的状态，绝不读 node.size —— 否则和 ComfyUI 的布局互相喂高度，
-   * 会出现「节点一直被 resize」的无限循环（v0.3.2 实测过）。
-   */
-  dom.computeSize = function (width) {
-    return [width, Math.max(MIN_BODY_H, node.__bodyH || MIN_BODY_H)];
-  };
-
-  /**
-   * 只有「用户按住鼠标拖节点角」才跟随高度。
-   * 程序性布局（ComfyUI 自己 setSize / computeSize）一律忽略 —— 这是防死循环的关键：
-   * 只要不把外部的 node.size 读回来写进 DOM，就不存在高度反馈环。
-   */
-  const origResize = node.onResize;
-  node.onResize = function (size) {
-    const res = origResize ? origResize.apply(this, arguments) : undefined;
-    if (node.__settingSize) return res; // 我们自己的 setSize
-    if (!isUserDragging(this)) return res; // 程序布局：不动
-    const target = Math.max(MIN_BODY_H, size[1] - NODE_CHROME_H);
-    if (!Number.isFinite(target)) return res;
-    if (Math.abs(target - (node.__bodyH || 0)) < 1) return res; // 幂等
-    node.__manual = true;
-    setBodyHeight(node, target);
-    return res;
-  };
 
   node.__wrap = wrap;
   node.__root = root;
+  const origResize = node.onResize;
+  node.onResize = function (size) {
+    if (size) size[1] = Math.max(MIN_BODY_H + NODE_CHROME_H, size[1]);
+    const res = origResize ? origResize.apply(this, arguments) : undefined;
+    fitToNode(this);
+    return res;
+  };
   return { cfg, dtypeW, root, wrap, dom };
-}
-
-/** 用户是否正按住鼠标拖这个节点（LiteGraph: canvas.resizing_node，或鼠标左键按下） */
-function isUserDragging(node) {
-  const canvas = app?.canvas;
-  if (!canvas) return false;
-  if (canvas.resizing_node === node) return true;
-  const buttons = canvas.pointer?.buttons;
-  return typeof buttons === "number" && buttons > 0;
-}
-
-/** 把「内容区」高度写进节点与 DOM，保证滚动条只在需要时出现 */
-function setBodyHeight(node, h) {
-  const px = Math.max(MIN_BODY_H, Math.round(h));
-  node.__bodyH = px;
-  if (node.__wrap) node.__wrap.style.height = px + "px";
-  return px;
 }
 
 /** 页脚固定在节点底部（不跟着行一起滚） */
@@ -665,19 +632,26 @@ function mountFooter(wrap, footer) {
   wrap.appendChild(footer);
 }
 
+/** 把 DOM 区域绝对尺寸对齐到节点（参考 vnccs_prompt_designer.js 的 fit） */
+function fitToNode(node) {
+  const wrap = node.__wrap;
+  if (!wrap) return;
+  const w = Math.max(120, (node.size?.[0] || 320) - 20);
+  const h = Math.max(MIN_BODY_H, (node.size?.[1] || 0) - NODE_CHROME_H);
+  wrap.style.width = w + "px";
+  wrap.style.height = h + "px";
+}
+
 function relayout(node, units, minW) {
   requestAnimationFrame(() => {
     const shown = Math.min(units, MAX_VISIBLE_ROWS);
-    const autoWant = PAD_TOP + shown * ROW_H + FOOT_H;
-    // 用户手动拖过尺寸就不再自动改高度（但仍然允许内容变多时长高）
-    let bodyH = node.__bodyH || 0;
-    if (!node.__manual || bodyH < MIN_BODY_H) bodyH = Math.max(bodyH, autoWant);
-    bodyH = setBodyHeight(node, bodyH);
+    const autoWant = PAD_TOP + shown * ROW_H + FOOT_H + NODE_CHROME_H;
     const w = Math.max(minW, node.size?.[0] || minW);
-    const total = node.computeSize();
-    node.__settingSize = true;
-    node.setSize([Math.max(w, total[0]), bodyH + NODE_CHROME_H]);
-    node.__settingSize = false;
+    // 首次布局按内容定高；之后只涨不缩（保留用户拖出来的尺寸）
+    const h = node.__laidOut ? Math.max(autoWant, node.size?.[1] || 0) : autoWant;
+    node.__laidOut = true;
+    node.setSize([w, h]);
+    fitToNode(node);
     app.graph.setDirtyCanvas(true, true);
   });
 }
