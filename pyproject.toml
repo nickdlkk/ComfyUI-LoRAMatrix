@@ -1,7 +1,7 @@
 [project]
 name = "comfyui-loramatrix"
 description = "Run multiple models x multiple LoRA combinations in a single ComfyUI queue run (native list broadcast)."
-version = "0.5.0"
+version = "0.5.1"
 license = { text = "MIT" }
 requires-python = ">=3.9"
 dependencies = []

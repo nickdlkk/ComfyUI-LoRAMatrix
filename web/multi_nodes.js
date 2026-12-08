@@ -625,6 +625,50 @@ function baseNodeSetup(node, domName) {
 }
 
 /** 页脚固定在节点底部（不跟着行一起滚） */
+/** 记住全选之前的勾选状态，取消全选时还原（而不是粗暴地只留第一行） */
+const SELECT_ALL_PREV = new WeakMap();
+
+/** 「全选 / 取消全选」按钮（后端要求至少启用 1 项，无历史状态时保留第一行） */
+function makeSelectAllBtn(rows, persist, render) {
+  const el = document.createElement("div");
+  const total = rows.length;
+  const enabled = rows.filter((r) => r.on).length;
+  const allOn = total > 0 && enabled === total;
+  el.textContent = allOn ? "取消全选" : "全选";
+  css(el, {
+    flex: "0 0 auto",
+    height: "19px",
+    lineHeight: "17px",
+    padding: "0 8px",
+    fontSize: "10px",
+    borderRadius: "10px",
+    border: "1px solid " + (allOn ? "#8a6420" : "var(--border-color, #4a4a4a)"),
+    background: allOn ? "rgba(224,162,74,0.18)" : "transparent",
+    color: allOn ? "#e0a24a" : "var(--input-text, #ddd)",
+    cursor: "pointer",
+    whiteSpace: "nowrap",
+    userSelect: "none",
+  });
+  el.title = allOn
+    ? `已全选 ${total} 项，点击取消（至少保留第一项）`
+    : `点击勾选全部 ${total} 项`;
+  el.addEventListener("pointerdown", (e) => e.stopPropagation());
+  el.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (allOn) {
+      const prev = SELECT_ALL_PREV.get(rows);
+      rows.forEach((r, i) => (r.on = prev ? !!prev[i] : i === 0));
+      SELECT_ALL_PREV.delete(rows);
+    } else {
+      SELECT_ALL_PREV.set(rows, rows.map((r) => !!r.on));
+      rows.forEach((r) => (r.on = true));
+    }
+    persist();
+    render();
+  });
+  return el;
+}
+
 function mountFooter(wrap, footer) {
   if (!wrap) return;
   if (wrap.__footer && wrap.__footer !== footer) wrap.__footer.remove();
@@ -636,8 +680,9 @@ function mountFooter(wrap, footer) {
 function fitToNode(node) {
   const wrap = node.__wrap;
   if (!wrap) return;
-  const w = Math.max(120, (node.size?.[0] || 320) - 20);
-  const h = Math.max(MIN_BODY_H, (node.size?.[1] || 0) - NODE_CHROME_H);
+  // 再收 4px 余量：宁可底部留一点空隙，也不能让行文字溢出到节点边框外
+  const w = Math.max(120, (node.size?.[0] || 320) - 24);
+  const h = Math.max(MIN_BODY_H, (node.size?.[1] || 0) - NODE_CHROME_H - 4);
   wrap.style.width = w + "px";
   wrap.style.height = h + "px";
 }
@@ -837,6 +882,7 @@ function initMultiModel(node) {
       render();
     });
     footer.appendChild(add);
+    footer.appendChild(makeSelectAllBtn(state.rows, persist, render));
 
     if (dtypeW) {
       const dt = document.createElement("select");
@@ -1202,6 +1248,7 @@ function initMultiLora(node) {
       )
     );
     footer.appendChild(seg);
+    footer.appendChild(makeSelectAllBtn(state.rows, persist, render));
 
     const add = document.createElement("div");
     add.textContent = "+ 栈";
