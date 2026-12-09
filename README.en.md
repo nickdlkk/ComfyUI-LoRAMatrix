@@ -74,6 +74,9 @@ UNETMultiLoader ──MODEL──► MOSSMultiLoraStackLoader ──MODEL──�
 1. **Multi Model Loader**: tick 2 models → footer shows `2 models`
 2. **Multi LoRA Stack Loader**: create 2 rows, one LoRA each → footer shows `2 models × 2 combos = 4 images`
    - The LoRA picker is a **searchable dialog**: type to filter, space-separated multi-keyword, matches folder names too (`moss yq`); `↑↓` move, `Enter` confirm, `Esc` close; LoRAs already used in the same stack are marked "已在用"
+   - Footer buttons: `Select all / Deselect all` (deselect restores the previous selection), `Expand all / Collapse all` (changes only the open state, never the ticks)
+   - Each stack header has a `⠿` drag handle: **drop on the upper half of another header = insert before it, lower half = after it**. The order is saved with the workflow and sets the execution / naming order of combos
+   - Drag the bottom-right corner to resize; long lists scroll internally and clicking a tick never jumps back to the top
 3. One run → 4 images + one 2×2 overview
 
 Ready-to-run example: `examples/api_two_models_two_stacks.json` (API format, verified — 1 prompt → 4 images + 1 grid in 40 s).

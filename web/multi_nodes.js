@@ -712,6 +712,57 @@ function makeExpandAllBtn(rows, persist, render) {
   return el;
 }
 
+/** 栈拖拽排序：抓左边的 ⠿ 手柄，拖到目标栈头上半=插到它前面，下半=后面 */
+const STACK_DRAG = new WeakMap();          // root → {from}，同一节点的所有栈头共享拖拽源
+function installStackDrag(head, grip, index, root, onMove) {
+  let ctx = STACK_DRAG.get(root);
+  if (!ctx) { ctx = { from: null }; STACK_DRAG.set(root, ctx); }
+  const clearMark = () => {
+    head.style.borderTop = head.style.borderBottom = "";
+    head.__dropAfter = false;
+  };
+  grip.setAttribute("draggable", "true");
+  grip.title = "按住拖动排序（拖到目标栈上半=放到前面，下半=放到后面）";
+  grip.addEventListener("pointerdown", (e) => e.stopPropagation()); // 别让画布把节点拖走
+  grip.addEventListener("dragstart", (e) => {
+    e.stopPropagation();
+    ctx.from = index;
+    if (e.dataTransfer) {
+      e.dataTransfer.effectAllowed = "move";
+      try { e.dataTransfer.setData("text/plain", String(index)); } catch (_) {}
+    }
+    head.style.opacity = "0.45";
+  });
+  grip.addEventListener("dragend", (e) => {
+    e.stopPropagation();
+    ctx.from = null;
+    head.style.opacity = "";
+    clearMark();
+  });
+  head.addEventListener("dragover", (e) => {
+    if (ctx.from === null) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+    const r = head.getBoundingClientRect();
+    const after = typeof e.clientY === "number" && r.height > 0 && e.clientY > r.top + r.height / 2;
+    head.__dropAfter = after;
+    head.style.borderTop = after ? "" : "2px solid #6fcf97";
+    head.style.borderBottom = after ? "2px solid #6fcf97" : "";
+  });
+  head.addEventListener("dragleave", () => clearMark());
+  head.addEventListener("drop", (e) => {
+    if (ctx.from === null) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const src = ctx.from;
+    ctx.from = null;
+    let to = index + (head.__dropAfter ? 1 : 0);
+    if (src < to) to--;                    // 移除源项后目标下标前移
+    clearMark();
+    if (src !== to) onMove(src, to);
+  });
+}
+
 function mountFooter(wrap, footer) {
   if (!wrap) return;
   if (wrap.__footer && wrap.__footer !== footer) wrap.__footer.remove();
@@ -1052,6 +1103,21 @@ function initMultiLora(node) {
         width: "100%",
         boxSizing: "border-box",
         borderTop: i ? "1px solid var(--border-color, #2f2f2f)" : "none",
+      });
+
+      // 拖拽手柄：只用它抓，避免和栈名输入框/勾选框冲突
+      const grip = document.createElement("div");
+      grip.textContent = "⠿";
+      css(grip, {
+        flex: "0 0 14px", height: "18px", lineHeight: "18px", textAlign: "center",
+        fontSize: "11px", color: "#888", cursor: "grab", userSelect: "none",
+      });
+      head.appendChild(grip);
+      installStackDrag(head, grip, i, root, (src, to) => {
+        const [moved] = state.rows.splice(src, 1);
+        state.rows.splice(to, 0, moved);
+        persist();
+        render();
       });
 
       const cb = makeCheckbox(stack.on, stack.on ? "已勾选：本次会跑这个栈" : "勾选后本次一起跑");
